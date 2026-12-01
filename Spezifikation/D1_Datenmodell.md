@@ -1,41 +1,46 @@
 # D1 - Datenmodell
 
-D1 beschreibt das fachliche Datenmodell von CampusSplit. Der Baustein legt fest, welche Informationen das System verarbeitet und wie diese Informationen fachlich miteinander zusammenhängen.
+D1 beschreibt das fachliche Datenmodell von CampusSplit. Es legt fest, welche Informationen das System verarbeitet und wie sie fachlich zusammenhängen. Es beschreibt keine Datenbank. Tabellen, Spaltentypen und technische Speicherung stehen in der Architektur.
 
-Das Datenmodell beschreibt keine konkrete Datenbankstruktur. Physische Tabellen, Spaltentypen, Indizes, Migrationen, ORM-Mapping und technische Persistenzentscheidungen gehören zur Architektur- und Implementierungsdokumentation.
-
-Im Mittelpunkt von CampusSplit stehen Benutzer:innen, Gruppen, Gruppenmitgliedschaften, Ausgaben und Kostenanteile. Aus diesen Daten werden Salden und Ausgleichsvorschläge berechnet.
+Im Mittelpunkt stehen Benutzer, Gruppen, Mitgliedschaften, Ausgaben, Kostenanteile und Rückzahlungen. Salden und Ausgleichsvorschläge werden daraus berechnet und nicht gespeichert (siehe [D1.3](#d13-abgeleitete-informationen)).
 
 ## D1.1 Überblick
 
-CampusSplit verwaltet gemeinsame Ausgaben innerhalb von Gruppen.
+CampusSplit verwaltet gemeinsame Ausgaben in Gruppen. Ein Benutzer kann in mehreren Gruppen Mitglied sein. Jede Gruppe hat eine feste Gruppenwährung. In einer Gruppe werden Ausgaben erfasst, auch in einer anderen Währung als der Gruppenwährung. Dann wird der Betrag mit einem Wechselkurs in die Gruppenwährung umgerechnet (siehe [S1](S1_Nachbarsysteme.md)). Jede Ausgabe hat einen Zahler und wird in Kostenanteile für die Beteiligten aufgeteilt. Wer einem anderen Geld zurückgibt, erfasst eine Rückzahlung.
 
-Ein Benutzer kann Mitglied mehrerer Gruppen sein. Eine Gruppe kann mehrere Mitglieder enthalten und besitzt eine feste Gruppenwährung. Innerhalb einer Gruppe können Ausgaben erfasst werden, auch in einer anderen Währung als der Gruppenwährung — in diesem Fall wird über den externen Wechselkursdienst (siehe [S1](S1_Nachbarsysteme.md)) ein Abrechnungsbetrag in Gruppenwährung ermittelt. Jede Ausgabe besitzt einen Zahler und wird über Kostenanteile auf beteiligte Gruppenmitglieder verteilt.
+Das Modell hat drei fachliche Komponenten:
 
-Salden und Ausgleichsvorschläge werden nicht dauerhaft als eigene Entitäten gespeichert. Sie werden aus Ausgaben, Kostenanteilen und wirksamen Rückzahlungen berechnet.
+| Komponente | Entitäten |
+| ---------- | --------- |
+| Benutzer und Gruppen | [User](#user), [Group](#group), [Membership](#membership) |
+| Ausgaben | [Expense](#expense), [ExpenseShare](#expenseshare), [Category](#category), [Receipt](#receipt), [ExpenseChange](#expensechange) |
+| Rückzahlungen | [Repayment](#repayment) |
 
 ```mermaid
 erDiagram
-    USER ||--o{ MEMBERSHIP : has
-    GROUP ||--o{ MEMBERSHIP : contains
-    GROUP ||--o{ EXPENSE : has
-    USER ||--o{ EXPENSE : pays
-    USER ||--o{ EXPENSE : creates
-    EXPENSE ||--o{ EXPENSE_SHARE : consists_of
-    USER ||--o{ EXPENSE_SHARE : owes
-    CATEGORY ||--o{ EXPENSE : classifies
-    GROUP ||--o{ REPAYMENT : records
-    USER ||--o{ REPAYMENT : sends
-    USER ||--o{ REPAYMENT : receives
-    EXPENSE ||--o{ RECEIPT : has
-    USER ||--o{ RECEIPT : uploads
+    USER ||--o{ MEMBERSHIP : hat
+    GROUP ||--o{ MEMBERSHIP : enthaelt
+    USER ||--o{ GROUP : erstellt
+    GROUP ||--o{ EXPENSE : enthaelt
+    USER ||--o{ EXPENSE : bezahlt
+    USER ||--o{ EXPENSE : erfasst
+    CATEGORY |o--o{ EXPENSE : ordnet_ein
+    EXPENSE ||--|{ EXPENSE_SHARE : besteht_aus
+    USER ||--o{ EXPENSE_SHARE : schuldet
+    EXPENSE ||--o{ RECEIPT : hat
+    USER ||--o{ RECEIPT : laedt_hoch
+    EXPENSE ||--o{ EXPENSE_CHANGE : protokolliert
+    GROUP ||--o{ REPAYMENT : enthaelt
+    USER ||--o{ REPAYMENT : sendet
+    USER ||--o{ REPAYMENT : empfaengt
+    EXPENSE |o--o{ REPAYMENT : wird_zugeordnet
 
     USER {
         Identifier id
         Text name
         Email email
-        Text passwordHash_optional
-        Text googleSubject_optional
+        Text passwort_optional
+        Text googleKennung_optional
         Timestamp createdAt
         Timestamp updatedAt
     }
@@ -43,32 +48,26 @@ erDiagram
     GROUP {
         Identifier id
         Text name
-        Text description
+        Text description_optional
         CurrencyCodeDT currency
         Timestamp archivedAt_optional
-        Identifier ownerId
         Timestamp createdAt
         Timestamp updatedAt
     }
 
     MEMBERSHIP {
         Identifier id
-        Identifier userId
-        Identifier groupId
         MembershipRoleDT role
         Timestamp joinedAt
     }
 
     EXPENSE {
         Identifier id
-        Identifier groupId
-        Identifier paidByUserId
-        Identifier createdByUserId
-        Identifier categoryId
         Text description
         MoneyAmountDT originalAmount
         MoneyAmountDT settlementAmount
-        ExchangeRateDT exchangeRate
+        ExchangeRateDT exchangeRate_optional
+        SplitMethodDT splitMethod
         Date expenseDate
         Timestamp createdAt
         Timestamp updatedAt
@@ -76,8 +75,6 @@ erDiagram
 
     EXPENSE_SHARE {
         Identifier id
-        Identifier expenseId
-        Identifier userId
         MoneyAmountDT shareAmount
     }
 
@@ -85,394 +82,347 @@ erDiagram
         Identifier id
         Text name
     }
+
+    RECEIPT {
+        Identifier id
+        Text filename
+        Text mediaType
+        Timestamp createdAt
+    }
+
+    EXPENSE_CHANGE {
+        Identifier id
+        Text actorName
+        Text details
+        Timestamp createdAt
+    }
+
+    REPAYMENT {
+        Identifier id
+        MoneyAmountDT amount
+        Date paymentDate
+        Text requestKey_optional
+        Text expenseDescription_optional
+        Timestamp cancelledAt_optional
+        Text cancellationReason_optional
+        Timestamp createdAt
+    }
 ```
 
 ## D1.2 CampusSplit-Daten
 
+Jede Entität hat eine Kennung ([Identifier](D2_Datentypenverzeichnis.md#d22-identifier)). Für Gruppen, Ausgaben und die übrigen Entitäten gibt es keinen fachlichen Schlüssel, der von selbst eindeutig wäre. Beim Benutzer ist die E-Mail-Adresse eindeutig, sie kann sich aber ändern. Deshalb gibt es die Kennung. Bezüge zwischen Entitäten stehen unter „Beziehungen" und nicht als Attribute.
+
 ### User
 
-User repräsentiert eine registrierte Person, die CampusSplit nutzt.
+Ein User ist eine registrierte Person.
 
-| Attribut     | Typ        | Beschreibung                                                         |
-| ------------ | ---------- | ---------------------------------------------------------------------|
-| id           | [Identifier](D2_Datentypenverzeichnis.md#d22-identifier) | Eindeutige Kennung des Benutzers.                                    |
-| name         | Text       | Anzeigename des Benutzers.                                           |
-| email        | Email      | E-Mail-Adresse zur Anmeldung und Identifikation.                     |
-| passwordHash | Text [0..1] | Passwort-Hash; bei einem reinen Google-Konto nicht gesetzt. |
-| googleSubject | Text [0..1] | Eindeutige stabile Google-Identität; keine automatische Kontozusammenführung anhand gleicher E-Mail-Adressen. |
-| createdAt    | Timestamp  | Zeitpunkt der Erstellung des Benutzerkontos.                         |
-| updatedAt    | Timestamp  | Zeitpunkt der letzten Änderung des Benutzerkontos.                   |
+| Attribut | Typ | Beschreibung |
+| -------- | --- | ------------ |
+| id | [Identifier](D2_Datentypenverzeichnis.md#d22-identifier) | Kennung des Benutzers. |
+| name | Text | Anzeigename. |
+| email | Email | E-Mail-Adresse zur Anmeldung. |
+| passwort | Text \[0..1\] | Passwort für die Anmeldung. Bei einem reinen Google-Konto nicht gesetzt. |
+| googleKennung | Text \[0..1\] | Kennung des verknüpften Google-Kontos. |
+| createdAt | Timestamp | Zeitpunkt der Registrierung. |
+| updatedAt | Timestamp | Zeitpunkt der letzten Änderung. |
 
 ### Beziehungen
 
-- Ein [User](#user) kann Mitglied in mehreren [Group](#group)n sein.
-- Ein [User](#user) kann [Group](#group)n erstellen.
-- Ein [User](#user) kann [Expense](#expense)n bezahlen.
-- Ein [User](#user) kann [Expense](#expense)n erfassen.
-- Ein [User](#user) kann [ExpenseShare](#expenseshare)s an Ausgaben besitzen.
+- Ein User kann Mitglied in mehreren Gruppen sein (über [Membership](#membership)).
+- Ein User kann Gruppen erstellen, Ausgaben bezahlen und erfassen, Kostenanteile haben, Belege hochladen und Rückzahlungen senden oder empfangen.
 
 ### Invarianten
 
-- Jede E-Mail-Adresse darf nur einem Benutzerkonto zugeordnet sein.
-- Ein Benutzer kann nur auf Gruppen zugreifen, in denen er Mitglied ist.
-- Das Passwort wird niemals im Klartext gespeichert.
-- Ein Benutzer darf innerhalb derselben Gruppe nur eine Mitgliedschaft besitzen.
+- Das Passwort wird nie im Klartext gespeichert (INV-09).
+- Ein Google-Konto gehört höchstens einem User. Gleiche E-Mail-Adressen führen nicht automatisch zur Verknüpfung.
 
 ### Group
 
-Group repräsentiert eine Gruppe, in der gemeinsame Ausgaben verwaltet werden.
+Eine Group ist eine Gruppe, in der gemeinsame Ausgaben verwaltet werden, zum Beispiel eine Wohngemeinschaft, eine Reisegruppe oder eine Projektgruppe.
 
-Beispiele:
-
-- Wohngemeinschaft
-- Reisegruppe
-- studentische Projektgruppe
-- gemeinsame Haushalts- oder Freizeitgruppe
-
-| Attribut    | Typ           | Beschreibung                                           |
-| ----------- | ------------- | --------------------------------------------------------|
-| id          | [Identifier](D2_Datentypenverzeichnis.md#d22-identifier)    | Eindeutige Kennung der Gruppe.                         |
-| name        | Text          | Name der Gruppe.                                       |
-| description | Text \[0..1\] | Optionale Beschreibung der Gruppe.                     |
-| currency    | [CurrencyCodeDT](D2_Datentypenverzeichnis.md#d24-currencycodedt) | Gruppenwährung, in der Salden und Ausgleichsvorschläge berechnet werden. |
-| ownerId     | [Identifier](D2_Datentypenverzeichnis.md#d22-identifier)    | Verweis auf den [User](#user), der die Gruppe erstellt hat. |
-| createdAt   | Timestamp     | Zeitpunkt der Erstellung der Gruppe.                   |
-| updatedAt   | Timestamp     | Zeitpunkt der letzten Änderung der Gruppe.             |
+| Attribut | Typ | Beschreibung |
+| -------- | --- | ------------ |
+| id | [Identifier](D2_Datentypenverzeichnis.md#d22-identifier) | Kennung der Gruppe. |
+| name | Text | Name der Gruppe. |
+| description | Text \[0..1\] | Beschreibung. |
+| currency | [CurrencyCodeDT](D2_Datentypenverzeichnis.md#d24-currencycodedt) | Gruppenwährung. In ihr werden Salden und Ausgleichsvorschläge berechnet. |
+| archivedAt | Timestamp \[0..1\] | Zeitpunkt der Archivierung. Nicht gesetzt, solange die Gruppe aktiv ist. |
+| createdAt | Timestamp | Zeitpunkt der Erstellung. |
+| updatedAt | Timestamp | Zeitpunkt der letzten Änderung. |
 
 ### Beziehungen
 
-- Eine [Group](#group) besitzt mehrere [Membership](#membership)-Einträge.
-- Eine [Group](#group) kann mehrere [Expense](#expense)-Einträge enthalten.
-- Eine [Group](#group) besitzt genau einen Ersteller ([User](#user)).
-- Eine [Group](#group) kann mehrere [Category](#category)n für Ausgaben verwenden.
+- Eine Group hat genau einen Ersteller (User) und mindestens eine [Membership](#membership).
+- Eine Group enthält beliebig viele [Expense](#expense) und [Repayment](#repayment).
 
 ### Invarianten
 
-- Eine Gruppe muss einen Namen besitzen.
-- Eine Gruppe muss genau eine Gruppenwährung besitzen, die bei der Erstellung festgelegt wird.
-- Der Ersteller einer Gruppe muss Mitglied dieser Gruppe sein.
-- Der Ersteller einer Gruppe erhält initial die Rolle ADMIN.
-- Jede Gruppe muss mindestens ein Mitglied besitzen.
-- Jede Gruppe muss mindestens einen ADMIN besitzen.
-- Ausgaben dürfen nur innerhalb einer bestehenden Gruppe erfasst werden.
+- Der Name ist nicht leer.
+- Die Gruppenwährung wird bei der Erstellung festgelegt und ändert sich nicht.
+- Der Ersteller ist Mitglied und hat die Rolle ADMIN.
+- Eine archivierte Gruppe bleibt einsehbar. Ausgaben und Rückzahlungen können weiter korrigiert werden. Archivieren ist kein Löschen.
 
 ### Membership
 
-Membership repräsentiert die Mitgliedschaft eines Benutzers in einer Gruppe.
+Eine Membership ist die Mitgliedschaft eines Users in einer Group. Sie löst die n:m-Beziehung zwischen beiden auf und trägt die Rolle.
 
-Diese Entität löst die n:m-Beziehung zwischen [User](#user) und [Group](#group) auf.
-
-| Attribut | Typ              | Beschreibung                              |
-| -------- | ---------------- | -------------------------------------------|
-| id       | [Identifier](D2_Datentypenverzeichnis.md#d22-identifier)       | Eindeutige Kennung der Mitgliedschaft.    |
-| userId   | [Identifier](D2_Datentypenverzeichnis.md#d22-identifier)       | Verweis auf den [User](#user).                 |
-| groupId  | [Identifier](D2_Datentypenverzeichnis.md#d22-identifier)       | Verweis auf die [Group](#group).                   |
-| role     | [MembershipRoleDT](D2_Datentypenverzeichnis.md#d25-membershiproledt) | Rolle des Benutzers innerhalb der Gruppe. |
-| joinedAt | Timestamp        | Zeitpunkt des Beitritts zur Gruppe.       |
+| Attribut | Typ | Beschreibung |
+| -------- | --- | ------------ |
+| id | [Identifier](D2_Datentypenverzeichnis.md#d22-identifier) | Kennung der Mitgliedschaft. |
+| role | [MembershipRoleDT](D2_Datentypenverzeichnis.md#d25-membershiproledt) | Rolle in dieser Gruppe. |
+| joinedAt | Timestamp | Zeitpunkt des Beitritts. |
 
 ### Beziehungen
 
-- Eine [Membership](#membership) gehört genau zu einem [User](#user).
-- Eine [Membership](#membership) gehört genau zu einer [Group](#group).
-- Eine [Group](#group) besitzt eine oder mehrere Mitgliedschaften.
-- Ein [User](#user) besitzt null, eine oder mehrere Mitgliedschaften.
+- Eine Membership gehört genau zu einem User und genau zu einer Group.
 
 ### Invarianten
 
-- Ein Benutzer darf innerhalb derselben Gruppe nur eine Mitgliedschaft besitzen.
-- Nur Gruppenmitglieder dürfen Gruppendaten, Ausgaben und Salden sehen.
-- Nur Gruppenadministrator:innen dürfen neue Mitglieder hinzufügen.
-- Die Rolle eines Mitglieds gilt ausschließlich innerhalb der jeweiligen Gruppe.
+- Ein User hat in einer Group höchstens eine Membership.
+- Die Rolle gilt nur in dieser Group. Was die Rolle erlaubt, steht in [D2.5](D2_Datentypenverzeichnis.md#d25-membershiproledt).
 
 ### Expense
 
-Expense repräsentiert eine gemeinsame Ausgabe innerhalb einer Gruppe. Eine Ausgabe kann in ihrer eigenen Originalwährung erfasst werden, die von der Gruppenwährung abweichen darf.
+Eine Expense ist eine gemeinsame Ausgabe in einer Group, zum Beispiel ein Einkauf, eine Unterkunft oder eine Fahrt. Sie kann in einer anderen Währung als der Gruppenwährung erfasst werden.
 
-Beispiele:
-
-- Einkauf
-- Unterkunft
-- Fahrtkosten
-- Projektmaterial
-- Restaurantbesuch
-- Freizeitaktivität
-
-| Attribut        | Typ                 | Beschreibung                                          |
-| ---------------- | ------------------- | -------------------------------------------------------|
-| id              | [Identifier](D2_Datentypenverzeichnis.md#d22-identifier)          | Eindeutige Kennung der Ausgabe.                       |
-| groupId         | [Identifier](D2_Datentypenverzeichnis.md#d22-identifier)          | [Group](#group), zu der die Ausgabe gehört.                    |
-| paidByUserId    | [Identifier](D2_Datentypenverzeichnis.md#d22-identifier)          | [User](#user), der die Ausgabe bezahlt hat.                |
-| createdByUserId | [Identifier](D2_Datentypenverzeichnis.md#d22-identifier)          | [User](#user), der die Ausgabe in CampusSplit erfasst hat. |
-| categoryId      | [Identifier](D2_Datentypenverzeichnis.md#d22-identifier) \[0..1\] | Optionale [Category](#category) der Ausgabe.                      |
-| description     | Text                | Beschreibung der Ausgabe.                             |
-| originalAmount  | [MoneyAmountDT](D2_Datentypenverzeichnis.md#d23-moneyamountdt)       | Ursprünglicher Betrag und Währung, wie erfasst.                             |
-| settlementAmount | [MoneyAmountDT](D2_Datentypenverzeichnis.md#d23-moneyamountdt)      | Abrechnungsbetrag in der Gruppenwährung. Entspricht originalAmount, wenn Original- und Gruppenwährung übereinstimmen. |
-| exchangeRate    | [ExchangeRateDT](D2_Datentypenverzeichnis.md#d24a-exchangeratedt) \[0..1\] | Verwendeter Wechselkurs. Nur vorhanden, wenn Original- und Gruppenwährung voneinander abweichen. |
-| expenseDate     | Date                | Datum der Ausgabe.                                    |
-| createdAt       | Timestamp           | Zeitpunkt der Erfassung.                              |
-| updatedAt       | Timestamp           | Zeitpunkt der letzten Änderung.                       |
+| Attribut | Typ | Beschreibung |
+| -------- | --- | ------------ |
+| id | [Identifier](D2_Datentypenverzeichnis.md#d22-identifier) | Kennung der Ausgabe. |
+| description | Text | Beschreibung. |
+| originalAmount | [MoneyAmountDT](D2_Datentypenverzeichnis.md#d23-moneyamountdt) | Betrag und Währung, wie erfasst. |
+| settlementAmount | [MoneyAmountDT](D2_Datentypenverzeichnis.md#d23-moneyamountdt) | Abrechnungsbetrag in Gruppenwährung. |
+| exchangeRate | [ExchangeRateDT](D2_Datentypenverzeichnis.md#d24a-exchangeratedt) \[0..1\] | Verwendeter Kurs. Nur bei abweichender Währung. |
+| splitMethod | [SplitMethodDT](D2_Datentypenverzeichnis.md#d26-splitmethoddt) | Art der Aufteilung (gleichmäßig oder individuell). |
+| expenseDate | Date | Datum der Ausgabe. |
+| createdAt | Timestamp | Zeitpunkt der Erfassung. |
+| updatedAt | Timestamp | Zeitpunkt der letzten Änderung. |
 
 ### Beziehungen
 
-- Eine [Expense](#expense) gehört genau zu einer [Group](#group).
-- Eine [Expense](#expense) hat genau einen Zahler ([User](#user)).
-- Eine [Expense](#expense) hat genau einen erfassenden Benutzer ([User](#user)).
-- Eine [Expense](#expense) besitzt mindestens einen [ExpenseShare](#expenseshare).
-- Eine [Expense](#expense) kann optional einer [Category](#category) zugeordnet sein.
+- Eine Expense gehört zu genau einer Group.
+- Eine Expense hat genau einen Zahler und genau einen erfassenden Benutzer (beide User).
+- Eine Expense hat mindestens einen [ExpenseShare](#expenseshare).
+- Eine Expense kann eine [Category](#category) haben, [Receipt](#receipt) (höchstens 5) und [ExpenseChange](#expensechange).
 
 ### Invarianten
 
-- Der originalAmount-Betrag einer Ausgabe muss größer als 0.00 sein.
-- Stimmen Original- und Gruppenwährung überein, entspricht settlementAmount exakt originalAmount und exchangeRate ist nicht gesetzt.
-- Weichen Original- und Gruppenwährung voneinander ab, muss ein exchangeRate vorhanden sein, und settlementAmount ergibt sich aus originalAmount multipliziert mit dem Kurs.
-- Der Zahler muss Mitglied der zugehörigen Gruppe sein.
-- Der erfassende Benutzer muss Mitglied der zugehörigen Gruppe sein.
-- Eine Ausgabe muss mindestens einen Kostenanteil besitzen.
-- Die Summe aller Kostenanteile muss exakt dem settlementAmount der Ausgabe entsprechen (nicht dem originalAmount).
-- Eine Ausgabe darf nur von einem Mitglied der zugehörigen Gruppe eingesehen, erstellt, bearbeitet oder gelöscht werden.
+- Sind Originalwährung und Gruppenwährung gleich, ist settlementAmount gleich originalAmount und exchangeRate nicht gesetzt.
+- Sind sie verschieden, gibt es einen exchangeRate, und settlementAmount ist originalAmount mal Kurs (siehe [AF-05](F3-anwendungsfunktionen.md#af-05--fremdwährungsbetrag-umrechnen)).
+- Weitere Regeln: INV-03, INV-05.
 
 ### ExpenseShare
 
-ExpenseShare repräsentiert den Kostenanteil eines Gruppenmitglieds an einer bestimmten Ausgabe. Der Kostenanteil wird immer in der Gruppenwährung angegeben, also auf Basis des settlementAmount der zugehörigen Ausgabe.
+Ein ExpenseShare ist der Kostenanteil eines Mitglieds an einer Expense, immer in Gruppenwährung. Eine Ausgabe kann auf alle oder auf einzelne Mitglieder aufgeteilt werden.
 
-Eine Ausgabe kann auf alle oder nur auf ausgewählte Mitglieder einer Gruppe aufgeteilt werden.
-
-| Attribut    | Typ           | Beschreibung                                      |
-| ------------ | ------------- | ---------------------------------------------------|
-| id          | [Identifier](D2_Datentypenverzeichnis.md#d22-identifier)    | Eindeutige Kennung des Kostenanteils.             |
-| expenseId   | [Identifier](D2_Datentypenverzeichnis.md#d22-identifier)    | Verweis auf die zugehörige [Expense](#expense).               |
-| userId      | [Identifier](D2_Datentypenverzeichnis.md#d22-identifier)    | [User](#user), dem dieser Kostenanteil zugeordnet ist. |
-| shareAmount | [MoneyAmountDT](D2_Datentypenverzeichnis.md#d23-moneyamountdt) | Anteil des Benutzers an der Ausgabe, in Gruppenwährung. |
+| Attribut | Typ | Beschreibung |
+| -------- | --- | ------------ |
+| id | [Identifier](D2_Datentypenverzeichnis.md#d22-identifier) | Kennung des Kostenanteils. |
+| shareAmount | [MoneyAmountDT](D2_Datentypenverzeichnis.md#d23-moneyamountdt) | Anteil in Gruppenwährung. |
 
 ### Beziehungen
 
-- Ein [ExpenseShare](#expenseshare) gehört genau zu einer [Expense](#expense).
-- Ein [ExpenseShare](#expenseshare) gehört genau zu einem [User](#user).
-- Eine [Expense](#expense) besitzt einen oder mehrere Kostenanteile.
-- Ein [User](#user) kann an mehreren Ausgaben beteiligt sein.
+- Ein ExpenseShare gehört zu genau einer Expense und genau einem User.
 
 ### Invarianten
 
-- Der Benutzer des Kostenanteils muss Mitglied der Gruppe sein, zu der die Ausgabe gehört.
-- Ein Kostenanteil darf nicht negativ sein.
-- Pro Ausgabe darf ein Benutzer höchstens einen Kostenanteil besitzen.
-- shareAmount ist immer in der Gruppenwährung angegeben.
-- Die Summe aller Kostenanteile einer Ausgabe muss exakt dem settlementAmount der Ausgabe entsprechen.
-- Ein Kostenanteil beschreibt keine tatsächliche Zahlung, sondern nur den fachlichen Anteil an einer Ausgabe.
+- Pro Ausgabe hat ein User höchstens einen Kostenanteil.
+- Ein Kostenanteil ist keine Zahlung, sondern ein fachlicher Anteil.
+- Weitere Regeln: INV-04, INV-05.
 
 ### Category
 
-Category repräsentiert eine Kategorie zur fachlichen Einordnung einer Ausgabe.
+Eine Category ordnet Ausgaben fachlich ein. Die Kategorien sind vorgegeben: Lebensmittel, Unterkunft, Fahrtkosten, Freizeit, Haushalt und Sonstiges. Kein Use Case legt Kategorien an oder ändert sie.
 
-Beispiele:
-
-- Lebensmittel
-- Unterkunft
-- Fahrtkosten
-- Freizeit
-- Haushalt
-- Sonstiges
-
-| Attribut | Typ        | Beschreibung                      |
-| -------- | ---------- | ------------------------------------|
-| id       | [Identifier](D2_Datentypenverzeichnis.md#d22-identifier) | Eindeutige Kennung der Kategorie. |
-| name     | Text       | Name der Kategorie.               |
+| Attribut | Typ | Beschreibung |
+| -------- | --- | ------------ |
+| id | [Identifier](D2_Datentypenverzeichnis.md#d22-identifier) | Kennung der Kategorie. |
+| name | Text | Name der Kategorie. |
 
 ### Beziehungen
 
-- Eine [Category](#category) kann mehreren [Expense](#expense)n zugeordnet sein.
-- Eine [Expense](#expense) kann maximal einer [Category](#category) zugeordnet sein.
+- Eine Category kann vielen Ausgaben zugeordnet sein. Eine Expense hat höchstens eine Category.
 
 ### Invarianten
 
-- Der Kategoriename darf nicht leer sein.
-- Kategorien dienen nur der fachlichen Ordnung.
-- Kategorien beeinflussen keine Kostenaufteilung.
-- Kategorien beeinflussen keine Saldenberechnung.
+- Der Name ist nicht leer.
+- Kategorien ändern weder die Aufteilung noch die Salden.
+
+### Receipt
+
+Ein Receipt ist ein Beleg zu einer Ausgabe, zum Beispiel ein Foto oder PDF eines Kassenbons.
+
+| Attribut | Typ | Beschreibung |
+| -------- | --- | ------------ |
+| id | [Identifier](D2_Datentypenverzeichnis.md#d22-identifier) | Kennung des Belegs. |
+| filename | Text | Name der Datei. |
+| mediaType | Text | Dateiart: JPEG, PNG oder PDF. |
+| createdAt | Timestamp | Zeitpunkt des Hochladens. |
+
+Ein Beleg hat kein eigenes Datum und keinen Aussteller. Es gilt das Datum der Ausgabe.
+
+### Beziehungen
+
+- Ein Receipt gehört zu genau einer Expense und wurde von genau einem User (Mitglied der Gruppe) hochgeladen.
+
+### Invarianten
+
+- Erlaubt sind JPEG, PNG und PDF, höchstens 10 MB je Datei und höchstens 5 Belege je Ausgabe.
+- Mit der Ausgabe wird auch ihr Beleg gelöscht.
+
+### ExpenseChange
+
+Ein ExpenseChange hält fest, wer an einer Ausgabe oder ihren Belegen etwas geändert hat. Daraus entsteht die Änderungshistorie einer Gruppe.
+
+| Attribut | Typ | Beschreibung |
+| -------- | --- | ------------ |
+| id | [Identifier](D2_Datentypenverzeichnis.md#d22-identifier) | Kennung des Eintrags. |
+| actorName | Text | Name der handelnden Person zum Zeitpunkt der Änderung. |
+| details | Text | Art des Vorgangs (Ausgabe angelegt, geändert oder gelöscht, Beleg hinzugefügt oder entfernt) und geänderte Felder. |
+| createdAt | Timestamp | Zeitpunkt der Änderung. |
+
+### Beziehungen
+
+- Ein ExpenseChange gehört zu einer Group, bezieht sich auf eine Ausgabe und nennt die handelnde Person.
+- Die Ausgabe und die Person sind nur als Kennung festgehalten, nicht als abhängige Beziehung.
+
+### Invarianten
+
+- Ein Eintrag wird nie geändert.
+- Er bleibt erhalten, auch wenn die Ausgabe gelöscht wird.
+
+### Repayment
+
+Ein Repayment ist eine Rückzahlung zwischen zwei Mitgliedern einer Group. CampusSplit führt keine Zahlung aus. Die Rückzahlung hält nur fest, dass sie außerhalb stattgefunden hat.
+
+| Attribut | Typ | Beschreibung |
+| -------- | --- | ------------ |
+| id | [Identifier](D2_Datentypenverzeichnis.md#d22-identifier) | Kennung der Rückzahlung. |
+| amount | [MoneyAmountDT](D2_Datentypenverzeichnis.md#d23-moneyamountdt) | Betrag in Gruppenwährung. |
+| paymentDate | Date | Datum der Rückzahlung. |
+| requestKey | Text \[0..1\] | Kennung des Vorgangs, damit ein doppelt abgeschicktes Formular nur einmal gebucht wird. |
+| expenseDescription | Text \[0..1\] | Beschreibung der zugeordneten Ausgabe zum Zeitpunkt der Rückzahlung. |
+| cancelledAt | Timestamp \[0..1\] | Zeitpunkt der Stornierung. |
+| cancellationReason | Text \[0..1\] | Grund der Stornierung. |
+| createdAt | Timestamp | Zeitpunkt der Erfassung. |
+
+Eine Rückzahlung ist aktiv oder storniert. Sie ist storniert, sobald cancelledAt gesetzt ist.
+
+### Beziehungen
+
+- Ein Repayment gehört zu einer Group. Es hat einen Sender, einen Empfänger und eine erfassende Person (alle User).
+- Es kann einer Expense zugeordnet sein. Die Zuordnung ist nur ein Verweis, keine Abhängigkeit. Sie bleibt, wenn die Ausgabe geändert oder gelöscht wird.
+- Wer storniert, wird festgehalten (User).
+
+### Invarianten
+
+- Sender und Empfänger sind verschieden und beide Mitglieder der Gruppe.
+- Der Betrag ist größer als 0.00 und höchstens so hoch wie der offene Ausgleich (siehe [AF-06](F3-anwendungsfunktionen.md#af-06--rückzahlung-validieren-und-ausgabe-zuordnen)).
+- Eine aktive Rückzahlung verringert den Saldo des Empfängers und erhöht den des Senders.
+- Eine stornierte Rückzahlung bleibt gespeichert, ändert aber keinen Saldo mehr.
+- Die Zuordnung zu einer Ausgabe verringert die Schuld nicht ein zweites Mal.
 
 ## D1.3 Abgeleitete Informationen
 
-> Hinweis: Dieser Abschnitt wandert laut Rückmeldung des Dozenten inhaltlich nach [F3](F3-anwendungsfunktionen.md). Er bleibt hier vorerst stehen, bis die Übernahme in F3 abgeschlossen ist, damit nichts verloren geht.
+Diese Informationen werden nicht gespeichert, sondern aus Ausgaben, Kostenanteilen und aktiven Rückzahlungen berechnet:
 
-Einige Informationen werden in CampusSplit nicht dauerhaft als eigene Entitäten gespeichert. Sie werden aus bestehenden Daten berechnet.
-
-### Balance
-
-Balance beschreibt den aktuellen Saldo eines Gruppenmitglieds innerhalb einer Gruppe, angegeben in der Gruppenwährung.
-
-Ein Saldo zeigt, ob ein Mitglied Geld zurückbekommt oder Geld schuldet.
-
-| Wert            | Bedeutung                         |
-| --------------- | --------------------------------- |
-| Positiver Saldo | Das Mitglied bekommt Geld zurück. |
-| Negativer Saldo | Das Mitglied schuldet Geld.       |
-| Saldo 0.00      | Das Mitglied ist ausgeglichen.    |
-
-Der Saldo wird aus Expense (settlementAmount) und ExpenseShare berechnet.
-
-Saldo = Summe gezahlter Abrechnungsbeträge - Summe eigener Kostenanteile + gesendete Rückzahlungen - empfangene Rückzahlungen (jeweils ohne stornierte Rückzahlungen)
-
-### Beispiel
-
-| Mitglied | Gezahlt (Gruppenwährung) | Eigener Kostenanteil | Saldo   |
-| -------- | ------- | -------------------- | ------- |
-| Person A | 30.00   | 10.00                | +20.00  |
-| Person B | 0.00    | 10.00                | \-10.00 |
-| Person C | 0.00    | 10.00                | \-10.00 |
-
-Die Summe aller Salden einer Gruppe muss 0.00 ergeben.
-
-Die Berechnung wird in [F3](F3-anwendungsfunktionen.md) als Anwendungsfunktion AF-02 Gruppensalden berechnen beschrieben.
-
-### SettlementProposal
-
-SettlementProposal beschreibt einen Ausgleichsvorschlag zwischen zwei Gruppenmitgliedern, angegeben in der Gruppenwährung.
-
-Ein Ausgleichsvorschlag ist keine echte Zahlung. Er zeigt nur, welche Zahlung sinnvoll wäre, um offene Salden auszugleichen.
-
-| Bestandteil | Beschreibung                      |
-| ----------- | --------------------------------- |
-| Schuldner   | Benutzer mit negativem Saldo.     |
-| Gläubiger   | Benutzer mit positivem Saldo.     |
-| Betrag      | Vorgeschlagener Ausgleichsbetrag, in Gruppenwährung. |
-
-### Beispiel
-
-| Schuldner | Gläubiger | Betrag |
-| --------- | --------- | ------ |
-| Person B  | Person A  | 10.00  |
-| Person C  | Person A  | 10.00  |
-
-Ausgleichsvorschläge werden aus berechneten Salden abgeleitet und nicht dauerhaft gespeichert.
-
-Die Berechnung wird in [F3](F3-anwendungsfunktionen.md) als Anwendungsfunktion AF-03 Ausgleichsvorschläge berechnen beschrieben.
-
-### ExportDocument
-
-ExportDocument beschreibt eine erzeugte Ausgabenübersicht.
-
-Eine Exportdatei wird auf Anforderung erstellt und dem Benutzer als Download bereitgestellt.
-
-Mögliche Formate:
-
-- PDF
-- CSV
-
-Ein Export kann folgende Informationen enthalten:
-
-- Gruppenname
-- Exportdatum
-- Zeitraum
-- Mitgliederliste
-- Ausgabenliste mit Originalbetrag/-währung und Abrechnungsbetrag
-- Zahler je Ausgabe
-- Kostenanteile in Gruppenwährung
-- Saldenübersicht in Gruppenwährung
-- Ausgleichsvorschläge in Gruppenwährung
-
-Exportdateien werden in der ersten Version nicht dauerhaft als eigene fachliche Entität gespeichert.
-
-Die fachliche Aufbereitung der Exportdaten wird in [F3](F3-anwendungsfunktionen.md) als Anwendungsfunktion AF-04 Exportdaten aufbereiten beschrieben.
+| Information | Bedeutung | Berechnung |
+| ----------- | --------- | ---------- |
+| Saldo | Was ein Mitglied bekommt (positiv) oder schuldet (negativ), in Gruppenwährung | [AF-02](F3-anwendungsfunktionen.md#af-02--gruppensalden-berechnen) |
+| Ausgleichsvorschlag | Welche Zahlung zwischen zwei Mitgliedern die Salden ausgleicht. Er ist keine Zahlung. | [AF-03](F3-anwendungsfunktionen.md#af-03--ausgleichsvorschläge-berechnen) |
+| Exportdokument | Erzeugte Übersicht als PDF oder CSV. Sie wird nicht gespeichert. | [AF-04](F3-anwendungsfunktionen.md#af-04--exportdaten-aufbereiten) |
 
 ## D1.4 Kardinalitäten
 
-| Beziehung                    | Kardinalität | Beschreibung                                                      |
-| ---------------------------- | ------------ | ----------------------------------------------------------------- |
-| User - Membership            | 1:n          | Ein Benutzer kann Mitglied mehrerer Gruppen sein.                 |
-| Group - Membership           | 1:n          | Eine Gruppe kann mehrere Mitglieder besitzen.                     |
-| User - Group                 | n:m          | Benutzer und Gruppen sind über Membership miteinander verbunden.  |
-| Group - Expense              | 1:n          | Eine Gruppe kann mehrere Ausgaben enthalten.                      |
-| User - Expense als Zahler    | 1:n          | Ein Benutzer kann mehrere Ausgaben bezahlen.                      |
-| User - Expense als Ersteller | 1:n          | Ein Benutzer kann mehrere Ausgaben erfassen.                      |
-| Expense - ExpenseShare       | 1:n          | Eine Ausgabe wird in einen oder mehrere Kostenanteile aufgeteilt. |
-| User - ExpenseShare          | 1:n          | Ein Benutzer kann an mehreren Ausgaben beteiligt sein.            |
-| Category - Expense           | 1:n          | Eine Kategorie kann mehreren Ausgaben zugeordnet sein.            |
+| Beziehung | Kardinalität | Beschreibung |
+| --------- | ------------ | ------------ |
+| User - Membership | 1:n | Ein Benutzer kann in mehreren Gruppen Mitglied sein. |
+| Group - Membership | 1:n | Eine Gruppe hat mindestens ein Mitglied. |
+| User - Group | n:m | Verbunden über Membership. |
+| User - Group als Ersteller | 1:n | Ein Benutzer kann mehrere Gruppen erstellen. |
+| Group - Expense | 1:n | Eine Gruppe enthält beliebig viele Ausgaben. |
+| User - Expense als Zahler | 1:n | Ein Benutzer kann mehrere Ausgaben bezahlen. |
+| User - Expense als Ersteller | 1:n | Ein Benutzer kann mehrere Ausgaben erfassen. |
+| Expense - ExpenseShare | 1:n | Eine Ausgabe hat einen oder mehrere Kostenanteile. |
+| User - ExpenseShare | 1:n | Ein Benutzer kann an mehreren Ausgaben beteiligt sein. |
+| Category - Expense | 1:n | Eine Kategorie kann vielen Ausgaben zugeordnet sein. Eine Ausgabe hat höchstens eine. |
+| Expense - Receipt | 1:0..5 | Eine Ausgabe hat bis zu 5 Belege. |
+| Expense - ExpenseChange | 1:n | Zu einer Ausgabe gibt es beliebig viele Änderungseinträge. |
+| Group - Repayment | 1:n | Eine Gruppe enthält beliebig viele Rückzahlungen. |
+| User - Repayment als Sender | 1:n | Ein Benutzer kann mehrere Rückzahlungen senden. |
+| User - Repayment als Empfänger | 1:n | Ein Benutzer kann mehrere Rückzahlungen empfangen. |
+| Expense - Repayment | 0..1:n | Eine Rückzahlung kann einer Ausgabe zugeordnet sein. |
 
 ## D1.5 Datenmodell-Invarianten
 
-Die folgenden Invarianten gelten über mehrere Entitäten hinweg.
+Diese Regeln gelten über mehrere Entitäten. Die Entitäten oben verweisen darauf.
 
-| ID     | Invariante                                                                                       |
-| ------ | ------------------------------------------------------------------------------------------------ |
-| INV-01 | Ein Benutzer darf eine Gruppe nur sehen, wenn er Mitglied dieser Gruppe ist.                     |
-| INV-02 | Ein Benutzer darf eine Ausgabe nur sehen, wenn er Mitglied der zugehörigen Gruppe ist.           |
-| INV-03 | Der Zahler einer Ausgabe muss Mitglied der zugehörigen Gruppe sein.                              |
-| INV-04 | Jeder Kostenanteil muss einem Mitglied der zugehörigen Gruppe gehören.                           |
-| INV-05 | Die Summe aller Kostenanteile einer Ausgabe muss exakt dem settlementAmount der Ausgabe entsprechen. |
-| INV-06 | Die Summe aller Salden innerhalb einer Gruppe muss 0.00 ergeben.                                 |
-| INV-07 | Jede Gruppe muss mindestens einen Administrator besitzen.                                        |
-| INV-08 | Jede E-Mail-Adresse darf nur einem Benutzerkonto zugeordnet sein.                                |
-| INV-09 | Passwörter werden niemals im Klartext gespeichert.                                               |
-| INV-10 | Tatsächliche Zahlungen werden nicht in CampusSplit verarbeitet.                                  |
-| INV-11 | Weicht die Originalwährung einer Ausgabe von der Gruppenwährung ab, muss ein exchangeRate vorhanden sein. |
-| INV-12 | Salden und Ausgleichsvorschläge werden ausschließlich in der Gruppenwährung berechnet und dargestellt. |
+| ID | Invariante |
+| -- | ---------- |
+| INV-01 | Ein Benutzer sieht eine Gruppe und ihre Daten nur, wenn er Mitglied ist. |
+| INV-02 | Ein Benutzer sieht eine Ausgabe nur, wenn er Mitglied der zugehörigen Gruppe ist. |
+| INV-03 | Zahler und erfassender Benutzer einer Ausgabe sind Mitglieder der zugehörigen Gruppe. |
+| INV-04 | Jeder Kostenanteil gehört einem Mitglied der zugehörigen Gruppe. |
+| INV-05 | Die Summe der Kostenanteile einer Ausgabe ist genau der settlementAmount der Ausgabe. |
+| INV-06 | Die Summe aller Salden einer Gruppe ist 0.00. |
+| INV-07 | Jede Gruppe hat mindestens einen Administrator. |
+| INV-08 | Jede E-Mail-Adresse gehört höchstens einem Benutzerkonto. |
+| INV-09 | Passwörter werden nie im Klartext gespeichert. |
+| INV-10 | CampusSplit verarbeitet keine echten Zahlungen. |
+| INV-11 | Weicht die Originalwährung einer Ausgabe von der Gruppenwährung ab, gibt es einen exchangeRate. |
+| INV-12 | Salden und Ausgleichsvorschläge gibt es nur in der Gruppenwährung. |
+| INV-13 | Sender und Empfänger einer Rückzahlung sind verschiedene Mitglieder derselben Gruppe. |
+| INV-14 | Stornierte Rückzahlungen bleiben gespeichert und wirken nicht auf Salden. |
+| INV-15 | Änderungseinträge werden nie geändert und bleiben nach dem Löschen der Ausgabe erhalten. |
 
 ## D1.6 Nicht Bestandteil von D1
 
-Folgende Themen sind bewusst nicht Bestandteil des D1-Datenmodells:
-
-| Thema                       | Begründung                                                                                     |
-| --------------------------- | ---------------------------------------------------------------------------------------------- |
-| Physisches Datenbankschema  | Tabellen, Spalten, Indizes und Migrationen gehören zur Architektur und Implementierung.        |
-| ORM-Mapping                 | Technische Abbildung von Objekten auf Datenbanktabellen ist Implementierung.                   |
-| REST-Endpunkte              | Schnittstellen werden in S1 und in der Architektur beschrieben.                                |
-| Sessions und Tokens         | Technische Authentifizierungsdetails sind Querschnittskonzepte und keine fachlichen Entitäten. |
-| Passwörter im Klartext      | Werden niemals gespeichert und daher nicht modelliert.                                         |
-| Tatsächliche Zahlungen      | CampusSplit berechnet offene Beträge, verarbeitet aber keine Zahlungen.                        |
-| Bankdaten                   | Bankintegration ist nicht Teil des Projektumfangs.                                             |
-| Zahlungsanbieter            | PayPal, Kreditkarten oder ähnliche Dienste sind nicht vorgesehen.                              |
-| Persistente Exportdateien   | Exporte werden erzeugt und heruntergeladen, aber nicht dauerhaft als Fachobjekte gespeichert.  |
-| Historie externer Zahlungen | Zahlungen erfolgen außerhalb von CampusSplit und werden nicht nachverfolgt.                    |
-| Cache-Strategie für Wechselkurse | Technische Umsetzung, siehe S1.                                                            |
+| Thema | Begründung |
+| ----- | ---------- |
+| Datenbankschema und technische Speicherung | Gehört zur Architektur. |
+| Sitzungen und Tokens | Gehören zu den Querschnittskonzepten ([N2](N2_Querschnittskonzepte.md)). |
+| Echte Zahlungen, Bankdaten, Zahlungsanbieter | CampusSplit berechnet offene Beträge, bewegt aber kein Geld. |
+| Bestätigung einer Rückzahlung durch den Empfänger | Eine Rückzahlung gilt ab der Erfassung. Sie kann storniert werden. |
+| Gespeicherte Exportdateien | Exporte werden erzeugt und heruntergeladen, nicht aufbewahrt. |
+| Eigene Kategorien | Die Kategorien sind vorgegeben. |
 
 ## D1.7 Querverweise
 
-| Baustein | Relevanz für D1                                                                                                                   |
-| -------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| [P1](P1_Ziele_und_Rahmenbedingungen.md)       | Definiert Ziele, Zielgruppen, Projektumfang, Nichtziele und Rahmenbedingungen.                                                    |
-| [P2](P2_Architekturueberblick.md)       | Beschreibt Webbrowser, CampusSplit, Datenbank und Exportdateien als relevante Systeme.                                            |
-| [F1](F1-geschaeftsprozesse.md)       | Aktivitäten A5 bis A10 erzeugen oder nutzen Ausgaben, Kostenanteile, Salden und Exporte.                                          |
-| [F2](F2-anwendungsfälle.md)       | Use Cases UC-05 bis UC-12 lesen oder schreiben zentrale Entitäten dieses Datenmodells.                                            |
-| [F3](F3-anwendungsfunktionen.md)       | Kostenanteile, Salden, Ausgleichsvorschläge und Exportdaten werden aus D1-Entitäten berechnet.                                    |
-| [D2](D2_Datentypenverzeichnis.md)       | Definiert fachliche Datentypen wie Identifier, MoneyAmountDT, CurrencyCodeDT, ExchangeRateDT, MembershipRoleDT, SplitMethodDT und ExportFormatDT. |
-| [B1](B1_Dialogspezifikation.md)       | Dialoge verwenden die hier beschriebenen Datenobjekte in Anzeigen, Formularen und Übersichten.                                    |
-| [B3](B3_Druckausgaben.md)       | Druck- und Exportausgaben nutzen Ausgaben, Kostenanteile, Salden und Ausgleichsvorschläge.                                        |
-| [S1](S1_Nachbarsysteme.md)       | Externer Wechselkursdienst liefert die Werte für exchangeRate bei Fremdwährungsausgaben.                                          |
-| [N1](N1_Nichtfunktionale%20Anforderungen.md)       | Sicherheits-, Konsistenz- und Performanceanforderungen wirken auf Speicherung und Berechnung.                                     |
-| [N2](N2_Querschnittskonzepte.md)       | Authentifizierung, Autorisierung, Validierung und Fehlerbehandlung greifen auf diese Entitäten zu.                                |
-| [E2](E2_Glossar.md)       | Das Glossar definiert Begriffe wie Benutzer, Gruppe, Ausgabe, Kostenanteil, Saldo, Schuldner und Gläubiger.                       |
+| Baustein | Bezug zu D1 |
+| -------- | ----------- |
+| [P1](P1_Ziele_und_Rahmenbedingungen.md) | Ziele, Umfang und Nichtziele. |
+| [F1](F1-geschaeftsprozesse.md) | Die Aktivitäten erzeugen und nutzen Ausgaben, Kostenanteile, Salden und Rückzahlungen. |
+| [F2](F2-anwendungsfälle.md) | Die Use Cases lesen und schreiben die Entitäten (siehe [D1.8](#d18-use-cases-und-entitäten)). |
+| [F3](F3-anwendungsfunktionen.md) | Berechnet Kostenanteile, Salden, Ausgleichsvorschläge, Umrechnung und Exportdaten. |
+| [D2](D2_Datentypenverzeichnis.md) | Beschreibt die Datentypen der Attribute. |
+| [B1](B1_Dialogspezifikation.md) | Die Dialoge zeigen und erfassen diese Daten. |
+| [B3](B3_Druckausgaben.md) | Exporte geben Ausgaben, Kostenanteile, Salden und Rückzahlungen aus. |
+| [S1](S1_Nachbarsysteme.md) | Der Wechselkursdienst liefert den Kurs für Ausgaben in Fremdwährung. |
+| [N1](N1_Nichtfunktionale_Anforderungen.md) | Qualitätsanforderungen an Speicherung und Berechnung. |
+| [N2](N2_Querschnittskonzepte.md) | Berechtigungen, Nachvollziehbarkeit und Datenintegrität. |
+| [E2](E2_Glossar.md) | Begriffe wie Benutzer, Gruppe, Ausgabe, Kostenanteil, Saldo. |
 
-## D1.8 Erweiterungen des implementierten Datenmodells
+## D1.8 Use Cases und Entitäten
 
-### Archivierungszustand der Gruppe
+Die Tabelle zeigt, welcher Use Case welche Entität anlegt (A), liest (L), ändert (Ä) oder löscht (X). Sie dient dem Abgleich zwischen F2 und D1.
 
-`Group.archivedAt` ist ein optionaler Zeitpunkt. Ist er gesetzt, erscheint die Gruppe im Archiv. Ausgaben und Abrechnungen bleiben verfügbar; Korrekturen sind weiterhin möglich. Archivierung ist keine Löschung und entfernt die Gruppe nicht aus der persönlichen Betragsübersicht.
+| Use Case | User | Group | Membership | Expense | ExpenseShare | Category | Receipt | ExpenseChange | Repayment |
+| -------- | :--: | :---: | :--------: | :-----: | :----------: | :------: | :-----: | :-----------: | :-------: |
+| UC-01 Registrieren | A | | | | | | | | |
+| UC-02 Anmelden | L | | | | | | | | |
+| UC-03 Abmelden | | | | | | | | | |
+| UC-04 Profil verwalten | Ä | | | | | | | | |
+| UC-05 Dashboard anzeigen | | L | L | L | | | | | L |
+| UC-06 Gruppe erstellen | L | A | A | | | | | | |
+| UC-07 Gruppe anzeigen | | L | L | L | L | L | L | L | L |
+| UC-08 Mitglied hinzufügen | L | | A | | | | | | |
+| UC-09 Gruppe archivieren oder löschen | | Ä X | X | X | X | | X | X | X |
+| UC-10 Ausgabe erfassen | | L | L | A | A | L | | A | |
+| UC-11 Ausgabe bearbeiten | | | | Ä | Ä | L | | A | |
+| UC-12 Ausgabe löschen | | | | X | X | | X | A | |
+| UC-13 Beleg anhängen oder entfernen | | | | L | | | A X | A | |
+| UC-14 Salden anzeigen | | L | L | L | L | | | | L |
+| UC-15 Rückzahlung erfassen und stornieren | | L | L | L | | | | | A Ä |
+| UC-16 Ausgabenübersicht exportieren | | L | L | L | L | L | | | L |
 
-### Repayment – Rückzahlung
-
-| Attribut | Typ | Bedeutung |
-|---|---|---|
-| group | Group | Zugehörige Gruppe. |
-| sender / recipient | User | Zahlendes und empfangendes Gruppenmitglied. |
-| recordedBy | User | Person, die den Vorgang erfasst hat. |
-| amount / paymentDate | MoneyAmountDT / Date | Positiver centgenauer Betrag in Gruppenwährung und Erfassungsdatum der Rückzahlung. |
-| requestId | Text [0..1] | Eindeutige Anfragekennung gegen doppelte Erfassung; neue Anfragen benötigen eine UUID. |
-| expenseId / expenseDescription | Identifier [0..1] / Text [0..1] | Optionale Ausgabenzuordnung mit Beschreibung zum Erfassungszeitpunkt. |
-| cancelledAt / cancelledBy / cancellationReason | Timestamp [0..1] / User [0..1] / Text [0..1] | Zeitpunkt, Person und Grund einer Stornierung. |
-
-Die Ausgabenzuordnung ist eine gespeicherte Referenz mit Beschreibung, keine löschabhängige Beziehung. Sie bleibt nach Änderung oder Löschung der Ausgabe nachvollziehbar. Eine Rückzahlung reduziert den Saldo des Empfängers und erhöht den Saldo des Senders. Stornierte Rückzahlungen bleiben gespeichert, wirken aber nicht mehr auf die Salden. Die Zuordnung reduziert die Schuld nicht ein zweites Mal.
-
-### Receipt – Beleg
-
-| Attribut | Typ | Bedeutung |
-|---|---|---|
-| expense | Expense | Zugehörige Ausgabe. |
-| filename / mediaType | Text / Text | Dateiname und geprüfter Medientyp. |
-| data | Binärdaten | In der Datenbank gespeicherter Dateiinhalt. |
-| uploadedBy | User | Hochladendes Gruppenmitglied. |
-
-### ExpenseChange – Änderungshistorie
-
-`groupId`, `expenseId`, `actorId`, `actorName` und `details` dokumentieren Ausgabe- und Belegvorgänge. Kennungen und der gespeicherte Name erhalten die Nachvollziehbarkeit auch nach dem Löschen einer Ausgabe. `ActivityDetails` bereitet den gespeicherten Text für die verständliche Anzeige auf; es ist kein zusätzliches persistentes Fachobjekt. Rückzahlungen werden als eigene Aktivität aus `Repayment` angezeigt.
-
-Die genannten persistenten Erweiterungen besitzen wie die übrigen `BaseEntity`-Objekte eine Kennung sowie Erstellungs- und Änderungszeitpunkte.
+Auffällig: Category wird von keinem Use Case angelegt oder geändert, weil die Kategorien vorgegeben sind (siehe [Category](#category)).
