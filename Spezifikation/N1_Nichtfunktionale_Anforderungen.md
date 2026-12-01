@@ -243,19 +243,7 @@ Diese Gruppe deckt Volere 16 ab.
 | NFR-16 (wenig personenbezogene Daten) und [N2.2](N2_Querschnittskonzepte.md#n22-nachvollziehbarkeit) (Nachvollziehbarkeit) | Der Name der handelnden Person bleibt im Verlauf, auch wenn die Ausgabe gelöscht wird. Mehr als der Name wird nicht gespeichert. |
 | NFR-07 und NFR-08 | Beide hängen von Nachbarsystemen ab (NS-01 und NS-02). Ihre Ausfälle sind unabhängig voneinander. |
 
-## N1.9 Nicht Bestandteil von N1
-
-Diese Inhalte stehen bewusst nicht in N1, weil sie keine Qualitätsanforderungen sind:
-
-| Inhalt | Wo es steht |
-| ------ | ----------- |
-| Aufbau des Repositorys, Tests, Conventional Commits, Dokumentation auf Deutsch, Abgleich von Spezifikation, Architektur und Code | Rahmenbedingungen und Projektregeln in [P1](P1_Ziele_und_Rahmenbedingungen.md) und [E1](E1_Leseanleitung.md) |
-| Rundung und Summe der Kostenanteile | [F3 AF-01](F3-anwendungsfunktionen.md#af-01--kostenanteile-berechnen) und [D2.3](D2_Datentypenverzeichnis.md#d23-moneyamountdt) |
-| Wer was darf (Rollen und Rechte) | [D2.5](D2_Datentypenverzeichnis.md#d25-membershiproledt) und [N2.1](N2_Querschnittskonzepte.md#n21-berechtigungen) |
-| Prüfung von Eingaben | [D2](D2_Datentypenverzeichnis.md), [D1](D1_Datenmodell.md#d15-datenmodell-invarianten) und [B1](B1_Dialogspezifikation.md) |
-| Aufbau als Webanwendung, Trennung von Fachlogik und Oberfläche, Passwort-Hash | Architektur |
-
-Folgende Bereiche gelten für CampusSplit nicht:
+## N1.9 Nicht anwendbar
 
 | Bereich | Status | Begründung |
 | ------- | ------ | ---------- |
